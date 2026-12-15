@@ -863,6 +863,25 @@ export function deleteStaffCatering(token: string, id: string): Promise<StaffRes
 }
 
 /** Best effort: the local session is cleared whatever the server says. */
+/**
+ * Swap this device's restaurant sign-in for a fresh 90-day one (owner,
+ * 2026-12-15: a tablet that signed itself out after 7 days missed orders).
+ * Called on start and about twice a day while signed in, so a device in use
+ * never runs out. "unauthorized" means the session is really gone (expired
+ * or revoked by a password change); null means no network — try later.
+ */
+export async function renewStaffSession(
+  token: string,
+): Promise<{ ok: true; token: string } | { ok: false; error: StaffError } | null> {
+  const res = await staffFetch(token, "/api/v1/staff/session", { method: "POST" });
+  if (!res) return null;
+  const next = res.body?.token;
+  if (res.status === 200 && typeof next === "string" && next.length > 0) {
+    return { ok: true, token: next };
+  }
+  return { ok: false, error: failure(res.status) };
+}
+
 export async function staffLogout(token: string): Promise<void> {
   await staffFetch(token, "/api/v1/staff/logout", { method: "POST" });
 }

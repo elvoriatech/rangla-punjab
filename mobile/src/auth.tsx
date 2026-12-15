@@ -7,13 +7,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert, Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Alert, AppState, Platform } from "react-native";
 import * as ExpoLinking from "expo-linking";
 import { BASE_URL } from "./api";
 import { openReturningPage } from "./browser";
 import { useI18n } from "./i18n";
 import { unregisterStaffPush } from "./push";
-import { staffLogout } from "./staff";
+import { renewStaffSession, staffLogout } from "./staff";
 import {
   clearStaffToken,
   clearToken,
@@ -197,6 +198,12 @@ interface AuthApi {
    *  what keeps the device that made the change signed in. The profile
    *  (name, email) is unchanged — it is the same account. */
   replaceStaffToken: (next: string) => Promise<void>;
+  /** The restaurant sign-in ended WITHOUT anyone signing out (expired or
+   *  revoked server-side). The app shows a loud warning until someone
+   *  signs in again or dismisses it — a silently signed-out counter tablet
+   *  misses orders (owner, 2026-12-15). */
+  staffLapsed: boolean;
+  dismissStaffLapsed: () => void;
   busyProvider: string | null;
   providers: { id: string; label: string }[];
   /** Is there ANY route to a Google account from this build — the native
@@ -322,12 +329,18 @@ function decodeStaffSession(raw: string | null): StaffSession | null {
   return { token: raw, name: "", email: "" };
 }
 
+/** Set while a restaurant sign-in has lapsed unseen (see `staffLapsed`). */
+const STAFF_LAPSED_KEY = "rangla-staff-lapsed";
+/** How often a signed-in device swaps its token for a fresh 90-day one. */
+const STAFF_RENEW_EVERY_MS = 12 * 60 * 60 * 1000;
+
 export function AuthProvider({ children }: { children: React.ReactNode }): React.ReactElement {
   const { t, applyProfileLocale } = useI18n();
   const [token, setToken] = useState<string | null>(null);
   const [customer, setCustomer] = useState<CustomerProfile | null>(null);
   const [staffToken, setStaffToken] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffProfile | null>(null);
+  const [staffLapsed, setStaffLapsed] = useState(false);
   const [ready, setReady] = useState(false);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
   const [providers, setProviders] = useState<{ id: string; label: string }[]>([]);
@@ -368,7 +381,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     // sees `ready` already sees the restored session. An unreadable slot
     // (keychain locked, corrupt value) still settles: it counts as "no
     // session", never as "still restoring".
-    void Promise.all([guest, restaurantSession]).then(() => setReady(true));
+    // Survives a restart: the warning must still be there if the app was
+    // killed after the sign-in lapsed and before anyone saw it.
+    const lapsed = AsyncStorage.getItem(STAFF_LAPSED_KEY)
+      .then((v) => {
+        if (v === "1") setStaffLapsed(true);
+      })
+      .catch(() => {});
+    void Promise.all([guest, restaurantSession, lapsed]).then(() => setReady(true));
   }, []);
 
   /**
@@ -457,6 +477,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     setCustomer(null);
     await clearToken();
     await writeStaffToken(JSON.stringify({ token: next, ...profile } satisfies StaffSession));
+    setStaffLapsed(false);
+    await AsyncStorage.removeItem(STAFF_LAPSED_KEY).catch(() => {});
   }, []);
 
   const refreshProviders = useCallback(async () => {
@@ -710,9 +732,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   }, [token]);
 
   const clearStaff = useCallback(() => {
+    // Only a 401 lands here — nobody chose to sign out — so flag it loudly.
     setStaffToken(null);
     setStaff(null);
     void clearStaffToken();
+    setStaffLapsed(true);
+    void AsyncStorage.setItem(STAFF_LAPSED_KEY, "1").catch(() => {});
+  }, []);
+
+  const dismissStaffLapsed = useCallback(() => {
+    setStaffLapsed(false);
+    void AsyncStorage.removeItem(STAFF_LAPSED_KEY).catch(() => {});
   }, []);
 
   /** Same slot, same profile, new bearer. Persisted before it is
@@ -732,6 +762,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     setStaffToken(null);
     setStaff(null);
     await clearStaffToken();
+    setStaffLapsed(false);
+    await AsyncStorage.removeItem(STAFF_LAPSED_KEY).catch(() => {});
     if (current) {
       // Order matters: the push device is deleted with the token that
       // still authorises it, THEN the session itself is ended (P7-11).
@@ -772,6 +804,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     [token],
   );
 
+  // Keep the restaurant sign-in alive while the device is in use: swap the
+  // token for a fresh 90-day one on start, every 12 hours, and when the app
+  // comes back to the front after that long. Refs, not deps — adopting the
+  // renewed token must not re-run this and renew again in a loop.
+  const staffTokenRef = useRef(staffToken);
+  staffTokenRef.current = staffToken;
+  const replaceRef = useRef(replaceStaffToken);
+  replaceRef.current = replaceStaffToken;
+  const clearRef = useRef(clearStaff);
+  clearRef.current = clearStaff;
+  const signedInAsStaff = staffToken !== null;
+  useEffect(() => {
+    if (!ready || !signedInAsStaff) return;
+    let lastRenewed = 0;
+    let busy = false;
+    const renew = async (): Promise<void> => {
+      const current = staffTokenRef.current;
+      if (!current || busy || Date.now() - lastRenewed < STAFF_RENEW_EVERY_MS) return;
+      busy = true;
+      try {
+        const res = await renewStaffSession(current);
+        if (!res) return; // offline — the next tick tries again
+        // The device may have signed out (or in again) while this was in
+        // flight; only touch the session it was asked about.
+        if (staffTokenRef.current !== current) return;
+        if (res.ok) {
+          lastRenewed = Date.now();
+          await replaceRef.current(res.token);
+        } else if (res.error === "unauthorized") {
+          clearRef.current();
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void renew();
+    const timer = setInterval(() => void renew(), 60 * 60 * 1000);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void renew();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [ready, signedInAsStaff]);
+
   const staffCan = useCallback(
     (area: StaffArea | "owner"): boolean => {
       if (!staff) return false;
@@ -793,6 +871,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       logoutStaff,
       clearStaff,
       replaceStaffToken,
+      staffLapsed,
+      dismissStaffLapsed,
       busyProvider,
       providers,
       googleAvailable,
@@ -818,6 +898,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       logoutStaff,
       clearStaff,
       replaceStaffToken,
+      staffLapsed,
+      dismissStaffLapsed,
       busyProvider,
       providers,
       googleAvailable,

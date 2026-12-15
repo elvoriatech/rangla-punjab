@@ -32,6 +32,7 @@ import type { ApiMenu, ApiItem, OrderType, PlacedOrder } from "./src/api";
 import { fetchMenu, OFFERS_CATEGORY_ID } from "./src/api";
 import { CartProvider, useCart } from "./src/cart";
 import { AuthProvider, useAuth } from "./src/auth";
+import { StaffLapsedAlert } from "./src/staff-lapsed-alert";
 import { I18nProvider, toLang, useI18n, type Lang } from "./src/i18n";
 import { listStoredOrders, type StoredOrder } from "./src/orders-store";
 import type { PushTarget } from "./src/push";
@@ -406,7 +407,10 @@ function Shell(): React.ReactElement {
   // true: after that the owner (and the guest) navigate freely, and a
   // sign-in performed inside the app leaves the user where they are.
   const authReady = auth.ready;
-  const hasSession = auth.staff !== null || auth.token !== null;
+  // A restaurant device whose sign-in lapsed unseen counts too: it opens
+  // past the welcome page straight onto the "signed out" warning, on the
+  // account tab where it can sign in again (owner, 2026-12-15).
+  const hasSession = auth.staff !== null || auth.token !== null || auth.staffLapsed;
   const decided = useRef(false);
   useEffect(() => {
     if (decided.current || !authReady) return;
@@ -416,7 +420,7 @@ function Shell(): React.ReactElement {
     setWelcomed(true);
     // A restaurant login opens on its own work screen (the board for most,
     // Reservations for a reservations-only team member); a guest on the menu.
-    setTab(auth.staff !== null ? restaurantHome : "menu");
+    setTab(auth.staff !== null ? restaurantHome : auth.staffLapsed ? "info" : "menu");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once, at start-up
   }, [authReady, hasSession]);
 
@@ -696,6 +700,9 @@ function Shell(): React.ReactElement {
     <BellContext.Provider value={bell}>
       <View style={{ flex: 1, backgroundColor: colors.cream }}>
         {restaurant ? <RestaurantKeepAwake /> : null}
+        {/* The restaurant sign-in ended on its own: say so loudly (owner,
+          2026-12-15 — a silently signed-out tablet missed orders). */}
+        <StaffLapsedAlert onSignIn={() => setTab("info")} />
         {/* Remounted on every language change. Screens keep menu-derived
           snapshots of their own — the open dish sheet, a chip row, a
           scroll offset measured against the old names — and a switch is
