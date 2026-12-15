@@ -4,7 +4,7 @@ import { signupUser } from "@/lib/auth-service";
 import { registerCustomerWithPassword } from "@/lib/customer-auth";
 import { prisma } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
-import { verifySession } from "@/lib/session";
+import { STAFF_APP_TTL_SECONDS, verifySession } from "@/lib/session";
 import { asTenant } from "@/lib/tenant";
 import { createStaffMember } from "@/lib/team-service";
 import { NextRequest } from "next/server";
@@ -132,7 +132,13 @@ describe("POST /api/auth/customer/login", () => {
     const body = (await res.json()) as LoginBody;
     expect(body.kind).toBe("restaurant");
     expect(body.restaurant).toEqual({ name: "Rangla Punjab", email: ownerEmail });
-    expect(verifySession(body.token!)?.userId).toBe(ownerUserId);
+    const session = verifySession(body.token!);
+    expect(session?.userId).toBe(ownerUserId);
+    // The counter tablet's sign-in lasts 90 days, not the dashboard's 7
+    // (owner, 2026-12-15: the tablet signed itself out and missed orders).
+    expect((session!.expiresAt.getTime() - session!.issuedAt.getTime()) / 1000).toBe(
+      STAFF_APP_TTL_SECONDS,
+    );
     // The restaurant answer must not leak a guest shape.
     expect(body.customer).toBeUndefined();
   });

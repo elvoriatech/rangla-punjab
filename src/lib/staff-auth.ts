@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { loginUser } from "./auth-service";
 import { verifySessionValue } from "./auth";
-import { signSession } from "./session";
+import { signSession, STAFF_APP_TTL_SECONDS } from "./session";
 import { asTenant } from "./tenant";
 import { resolvePreviewContext } from "./preview-context";
 import { getRestaurantSlug } from "./restaurant";
@@ -118,7 +118,7 @@ export async function signInRestaurant(
   log.info("staff_auth.signed_in", { userId: login.userId });
   return {
     userId: login.userId,
-    token: signSession(login.userId),
+    token: signSession(login.userId, STAFF_APP_TTL_SECONDS),
     name: venue?.name ?? "",
     email,
     isOwner: member.isOwner,

@@ -14,6 +14,18 @@ import { env } from "./env";
 
 const DEFAULT_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
+/**
+ * The restaurant app's sign-in (owner or team, `X-Staff-Token`). The counter
+ * tablet stays signed in for days on end, and a lapsed token signs it out
+ * silently — new orders then stop arriving (owner, 2026-12-15: "logged-in
+ * tablet should not log out, they are missing orders"). So the app's token
+ * lives 90 days and the app renews it while in use (`/api/v1/staff/session`).
+ * Revocation is unchanged: a password change or removal from the team still
+ * kills it at once via `sessions_valid_from` / the membership check. The
+ * dashboard's browser cookie keeps the 7-day default.
+ */
+export const STAFF_APP_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
+
 interface Payload {
   u: string; // userId
   iat: number; // unix seconds — issued-at, compared to `sessions_valid_from`

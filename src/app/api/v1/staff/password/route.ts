@@ -3,7 +3,7 @@ import { changeUserPassword, OWNER_PASSWORD_MIN_LENGTH } from "@/lib/auth-servic
 import { clientIp } from "@/lib/client-ip";
 import { corsPreflight, withCors } from "@/lib/cors";
 import { checkRateLimit, PASSWORD_CHANGE_IP } from "@/lib/rate-limit";
-import { signSession } from "@/lib/session";
+import { signSession, STAFF_APP_TTL_SECONDS } from "@/lib/session";
 import { requireStaff, STAFF_NO_STORE } from "@/lib/staff-request";
 
 /**
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   return withCors(
     NextResponse.json(
-      { ok: true, token: signSession(gate.staff.userId) },
+      { ok: true, token: signSession(gate.staff.userId, STAFF_APP_TTL_SECONDS) },
       { headers: STAFF_NO_STORE },
     ),
   );
