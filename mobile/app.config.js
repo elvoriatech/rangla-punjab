@@ -153,6 +153,24 @@ module.exports = ({ config }) => {
   const plugins = [
     ...(config.plugins ?? []),
     (c) => withHomeScreenName(c, homeScreenName),
+    // R8 for Android release builds (owner, 2026-11-02): Google Play flagged
+    // "DEX code optimisation below threshold — obfuscation 1%", to be fixed
+    // by Feb 2027. Minify + resource shrinking obfuscate the code and make
+    // the app smaller. Libraries ship their own keep rules; anything R8
+    // still strips that is reached by reflection goes in `extraProguardRules`.
+    [
+      "expo-build-properties",
+      {
+        android: {
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          // stripe-react-native references Stripe's optional push-provisioning
+          // module (adding a card to Google Wallet), which this app neither
+          // ships nor calls; without this R8 stops on the missing classes.
+          extraProguardRules: "-dontwarn com.stripe.android.pushProvisioning.**",
+        },
+      },
+    ],
     // The launch screen. Since SDK 52 the root `splash` key is ignored —
     // without this plugin iOS pointed at a splash image that was never
     // generated and Android fell back to a system default, so guests saw

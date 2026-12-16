@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "1.1.22",
+  "version": "1.1.23",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/amiri": "^0.4.1",
@@ -13,6 +13,7 @@
     "expo": "~57.0.13",
     "expo-apple-authentication": "~57.0.2",
     "expo-audio": "~57.0.5",
+    "expo-build-properties": "~57.0.22",
     "expo-constants": "~57.0.19",
     "expo-device": "~57.0.2",
     "expo-font": "~57.0.1",
